@@ -18,7 +18,6 @@ $start_time = microtime(true);
 function terminal(string $command):array{
 	//system
 	if(function_exists('system')){
-//		echo "system";
 		ob_start();
 		system($command , $return_var);
 		$output = ob_get_contents();
@@ -26,7 +25,6 @@ function terminal(string $command):array{
 	}
 	//passthru
 	else if(function_exists('passthru')){
-//		echo "passthru";
 		ob_start();
 		passthru($command , $return_var);
 		$output = ob_get_contents();
@@ -34,13 +32,11 @@ function terminal(string $command):array{
 	}	
 	//exec
 	else if(function_exists('exec')){
-//		echo "exec";
 		exec($command , $output , $return_var);
 		$output = implode("n" , $output);
 	}
 	//shell_exec
 	else if(function_exists('shell_exec')){
-//		echo "shell_exec";
 		$output = shell_exec($command) ;
 	}else{
 		$output = 'Command execution not possible on this system';
@@ -111,14 +107,16 @@ function getNameFromBase64(string $base64_str):string{
 }
 
 // A helper function to pull the name from a contest resource document.
-function getNameFromDocument(string $base64_str):string{
-	$hex=bin2hex(base64_decode($base64_str));
-	$len=hexdec(substr($hex, 186,2));
-	$len*=2;
-	$name=hex2bin(substr($hex,188,$len));
-	return $name;
+function getNameFromDocument(string $base64_str, string $normalised): string {
+	$binary = base64_decode($base64_str);
+	$len = strlen($normalised);
+	// label, normalizedLabel, "dash", "dash" are each stored as <length byte><text>
+	$pos = strpos($binary, chr($len) . $normalised . "\x04dash\x04dash");
+	if ($pos === false || $pos <= $len || $binary[$pos - $len - 1] !== chr($len))
+		return $normalised;
+	$label = substr($binary, $pos - $len, $len);
+	return strtr(strtolower($label), 'oil', '011') === $normalised ? $label : $normalised;
 }
-
 
 // Create a keyed array where key is normalised name and value is the expiry date of the contested resource.
 function getVotingEndDates():array{
@@ -166,9 +164,10 @@ asort($mergedArr);
  */
 function fetchVotes(string $for, array& $mergedArr):?array{
 	$data=array();
-	foreach($mergedArr as $arr){
-		if($arr["b64EncodedName"]==$for){
-			$votingEndDate=$arr["timestamp"];
+	foreach ($mergedArr as $key => $arr) {
+		if ($arr["b64EncodedName"] == $for) {
+			$votingEndDate = $arr["timestamp"];
+			$normalised = (string)$key;
 			break;
 		}
 	}
@@ -187,9 +186,8 @@ function fetchVotes(string $for, array& $mergedArr):?array{
 	foreach($votesJson["contenders"] as $arr){
 		$identifier=base58_encode(base64_decode($arr["identifier"]));
 		$document=$arr['document'];
-		if(!isset($name)){
-			$data['name']=getNameFromDocument($document);
-		}
+		if (!isset($data['name']))
+			$data['name'] = htmlspecialchars(getNameFromDocument($document, $normalised));
 		$voteCount=$arr['voteCount'];
 		$voteTally+=$voteCount;
 
