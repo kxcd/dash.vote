@@ -11,11 +11,19 @@ listContestedResources(){
 	jq -r '.v0.contestedResourceValues.contestedResourceValues[]' <<< $json
 }
 
+# Prints the part of a request that names a contest. Takes the contract ID (base64), the
+# document type, the index, and then each index value (base64). For a username:
+# 5mjGWa9mruHnLBht3ntbfgodcSoJxA1XIfYiv1PFMVU= domain parentNameAndLabel EgRkYXNo <name>
+pollFields(){
+	(($#<4))&&return 1
+	jq -cn --arg contract "$1" --arg type "$2" --arg index "$3" '{contract_id:$contract,document_type_name:$type,index_name:$index,index_values:$ARGS.positional}' --args "${@:4}"
+}
+
+# Takes a contest, as pollFields does.
 fetchVotes(){
-	local for
-	for="$1"
-	[[ -z "$for" ]]&&return 1
-	json=$(grpcurl -import-path /var/www/dash.vote -d @ -proto .platform.proto "$ip:443" org.dash.platform.dapi.v0.Platform.getContestedResourceVoteState<<< "{\"v0\":{\"prove\": false,\"contract_id\":\"5mjGWa9mruHnLBht3ntbfgodcSoJxA1XIfYiv1PFMVU=\",\"document_type_name\":\"domain\",\"index_name\":\"parentNameAndLabel\",\"index_values\":[\"EgRkYXNo\",\"$for\"],\"result_type\":2,\"allow_include_locked_and_abstaining_vote_tally\":true}}"|jq .v0.contestedResourceContenders)
+	local poll
+	poll=$(pollFields "$@")||return 1
+	json=$(jq -c '{v0:(.+{prove:false,result_type:2,allow_include_locked_and_abstaining_vote_tally:true})}' <<< "$poll"|grpcurl -import-path /var/www/dash.vote -d @ -proto .platform.proto "$ip:443" org.dash.platform.dapi.v0.Platform.getContestedResourceVoteState|jq .v0.contestedResourceContenders)
 	echo "$json"
 }
 
@@ -47,28 +55,26 @@ getVotingEndDates(){
 }
 
 # Return just a list of voter IDs, not a json.
+# Takes the contestant ID (base64) and then a contest, as pollFields does.
 getContestantVotes(){
-	local resourceNameB64
 	local contestantIdB64
-	resourceNameB64="$1"
-	contestantIdB64="$2"
-	(($#<2))&&return 1
-	grpcurl -import-path /var/www/dash.vote -d @ -proto .platform.proto "$ip:443" org.dash.platform.dapi.v0.Platform.getContestedResourceVotersForIdentity <<< "{\"v0\":{\"prove\": false,\"contract_id\":\"5mjGWa9mruHnLBht3ntbfgodcSoJxA1XIfYiv1PFMVU=\",\"document_type_name\":\"domain\",\"index_name\":\"parentNameAndLabel\",\"index_values\":[\"EgRkYXNo\",\"$resourceNameB64\"],\"contestant_id\":\"$contestantIdB64\"}}"|jq -r '.v0.contestedResourceVoters.voters.[]'
+	local poll
+	contestantIdB64="$1"
+	(($#<5))&&return 1
+	shift
+	poll=$(pollFields "$@")||return 1
+	jq -c --arg id "$contestantIdB64" '{v0:(.+{prove:false,contestant_id:$id})}' <<< "$poll"|grpcurl -import-path /var/www/dash.vote -d @ -proto .platform.proto "$ip:443" org.dash.platform.dapi.v0.Platform.getContestedResourceVotersForIdentity|jq -r '.v0.contestedResourceVoters.voters.[]'
 }
 
 
+# Takes a contest, as pollFields does.
 getAbstainVotes(){
-	local resourceNameB64
-	resourceNameB64="$1"
-	[[ -z "$resourceNameB64" ]] && return 1
-	getContestantVotes "$resourceNameB64" "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="
+	getContestantVotes "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=" "$@"
 }
 
+# Takes a contest, as pollFields does.
 getLockVotes(){
-	local resourceNameB64
-	resourceNameB64="$1"
-	[[ -z "$resourceNameB64" ]] && return 1
-	getContestantVotes "$resourceNameB64" "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI="
+	getContestantVotes "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=" "$@"
 }
 
 "$@" 2>>".${0}_error.log"
